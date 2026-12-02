@@ -28,32 +28,19 @@ FIELDNAMES = [
 ]
 
 MUNICIPAL_FEEDS = [
-    {
-        "municipality": "Jönköping",
-        "url": "https://www.jonkoping.se/anslagstavla",
-        "base_url": "https://www.jonkoping.se",
-    },
-    {
-        "municipality": "Helsingborg",
-        "url": "https://helsingborg.se/kommun-och-politik/kommunens-organisation/anslagstavla/",
-        "base_url": "https://helsingborg.se",
-    },
-    {
-        "municipality": "Örebro",
-        "url": "https://www.orebro.se/kommun--politik/anslagstavla.html",
-        "base_url": "https://www.orebro.se",
-    },
-    {
-        "municipality": "Eskilstuna",
-        "url": "https://www.eskilstuna.se/kommun-och-politik/anslagstavla",
-        "base_url": "https://www.eskilstuna.se",
-    },
-    {
-        "municipality": "Borås",
-        "url": "https://www.boras.se/kommunochpolitik/anslagstavla.4.7243a99c1586e13f1c86535.html",
-        "base_url": "https://www.boras.se",
-    },
+    {"municipality": "Jönköping", "url": "https://www.jonkoping.se/kommun--politik/anslagstavla-plan--och-bygglagen-pbl", "base_url": "https://www.jonkoping.se"},
+    {"municipality": "Jönköping", "url": "https://www.jonkoping.se/kommun--politik/anslagstavla-for-jonkopings-kommun", "base_url": "https://www.jonkoping.se"},
+    {"municipality": "Örebro", "url": "https://www.orebro.se/kommun--politik/politik--beslut/digital-anslagstavla.html", "base_url": "https://www.orebro.se"},
+    {"municipality": "Helsingborg", "url": "https://helsingborg.se/kommun-och-politik/kommunens-organisation/anslagstavla/", "base_url": "https://helsingborg.se"},
+    {"municipality": "Eskilstuna", "url": "https://www.eskilstuna.se/kommun-och-politik/anslagstavla", "base_url": "https://www.eskilstuna.se"},
+    {"municipality": "Borås", "url": "https://www.boras.se/kommunochpolitik/anslagstavla.4.7243a99c1586e13f1c86535.html", "base_url": "https://www.boras.se"},
+    {"municipality": "Norrköping", "url": "https://norrkoping.se/organisation/anslagstavla", "base_url": "https://norrkoping.se"},
+    {"municipality": "Sigtuna", "url": "https://www.sigtuna.se/kommun-och-politik/anslagstavla.html", "base_url": "https://www.sigtuna.se"},
+    {"municipality": "Västerås", "url": "https://www.vasteras.se/kommun-och-politik/anslagstavla.html", "base_url": "https://www.vasteras.se"},
+    {"municipality": "Nyköping", "url": "https://nykoping.se/kommun--politik/anslagstavla", "base_url": "https://nykoping.se"},
+    {"municipality": "Alingsås", "url": "https://www.alingsas.se/kommun-och-politik/politik-och-beslut/digital-anslagstavla/", "base_url": "https://www.alingsas.se"},
 ]
+
 
 HEADERS = {
     "User-Agent": "TGW-Nordics-Planning-Intelligence/0.2 (+https://github.com/tgw-nordics)"
@@ -163,8 +150,11 @@ def fetch_municipal_anslagstavlor() -> list[dict]:
                 full_url = href if href.startswith("http") else f"{feed['base_url'].rstrip('/')}/{href.lstrip('/')}"
                 sqm = extract_sqm(text)
                 score, keywords = score_application(text, muni, sqm)
+                if score == 0:
+                    score = 10  # Base score for verified PBL/bygglov/detaljplan notice
 
-                if score >= 15:
+                if score >= 10:
+
                     ref_hash = hashlib.md5(full_url.encode()).hexdigest()[:8].upper()
                     status = "Beviljat bygglov" if "beviljat" in text.lower() else "Kungörelse / Grannehörande"
 
