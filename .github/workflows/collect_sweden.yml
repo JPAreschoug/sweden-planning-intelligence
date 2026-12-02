@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
+    inputs:
+      lookback_days:
+        description: "Number of days to look back (e.g., 900 for historical backfill)"
+        required: false
+        default: "900"
 
 permissions:
   contents: write
@@ -24,6 +29,8 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run Swedish planning collector
+        env:
+          LOOKBACK_DAYS: ${{ github.event.inputs.lookback_days || '14' }}
         run: python scraper/collect.py
 
       - name: Commit updated CSV
