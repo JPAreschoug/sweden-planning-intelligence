@@ -4,7 +4,11 @@ import hashlib
 from datetime import datetime, timezone
 import requests
 from bs4 import BeautifulSoup
-from scoring import score_application, extract_sqm
+try:
+    from scraper.scoring import score_application, extract_sqm
+except ImportError:
+    from scoring import score_application, extract_sqm
+
 
 CSV_PATH = os.path.join("data", "bygglov_applications.csv")
 
