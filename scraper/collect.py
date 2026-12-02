@@ -1,14 +1,14 @@
 import os
 import csv
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import requests
 from bs4 import BeautifulSoup
+
 try:
     from scraper.scoring import score_application, extract_sqm
 except ImportError:
     from scoring import score_application, extract_sqm
-
 
 CSV_PATH = os.path.join("data", "bygglov_applications.csv")
 
@@ -60,49 +60,83 @@ HEADERS = {
 }
 
 
-def fetch_lantmateriet_detaljplaner(limit: int = 100) -> list[dict]:
+def fetch_lantmateriet_detaljplaner(limit: int = 500, lookback_days: int = 900, max_pages: int = 20) -> list[dict]:
+    """
+    Queries Lantmäteriet's STAC Detaljplan API across a lookback_days window
+    (default 900 days) and follows STAC pagination links.
+    """
     url = "https://api.lantmateriet.se/stac-detaljplan/v1/search"
-    payload = {"limit": limit}
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(days=lookback_days)
+    datetime_range = f"{start.strftime('%Y-%m-%dT00:00:00Z')}/{now.strftime('%Y-%m-%dT23:59:59Z')}"
+
+    payload = {
+        "limit": limit,
+        "datetime": datetime_range,
+    }
     records = []
+    next_url = url
+    next_method = "POST"
 
-    try:
-        resp = requests.post(url, json=payload, headers=HEADERS, timeout=25)
-        if resp.status_code != 200:
-            print(f"[Lantmäteriet] HTTP {resp.status_code} - skipping")
-            return records
+    for page in range(max_pages):
+        try:
+            if next_method == "POST":
+                resp = requests.post(next_url, json=payload, headers=HEADERS, timeout=30)
+            else:
+                resp = requests.get(next_url, headers=HEADERS, timeout=30)
 
-        features = resp.json().get("features", [])
-        for feat in features:
-            props = feat.get("properties", {})
-            title = props.get("planNamn") or props.get("beteckning") or ""
-            syfte = props.get("syfte") or ""
-            muni = props.get("kommunNamn") or "Okänd kommun"
-            status = props.get("planstatus") or "Detaljplan"
-            updated = (props.get("updated") or props.get("datetime") or "")[:10]
-            ref = props.get("aktbeteckning") or feat.get("id", "")[:16]
+            if resp.status_code != 200:
+                print(f"[Lantmäteriet] HTTP {resp.status_code} on page {page + 1}")
+                break
 
-            desc = f"Detaljplan: {title} — {syfte}".strip(" —")
-            sqm = extract_sqm(desc)
-            score, keywords = score_application(desc, muni, sqm)
+            data = resp.json()
+            features = data.get("features", [])
+            if not features:
+                break
 
-            if score >= 15:
-                records.append({
-                    "tgw_score": score,
-                    "submitted_date": updated or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-                    "municipality": muni,
-                    "reference": ref,
-                    "address": title or "Se plankarta",
-                    "description": desc[:400],
-                    "floor_area_sqm": int(sqm) if sqm else "",
-                    "applicant": "Kommunal detaljplan",
-                    "status": status,
-                    "matched_keywords": ", ".join(keywords) if keywords else "Detaljplan",
-                    "application_url": feat.get("links", [{}])[0].get("href", "https://www.lantmateriet.se"),
-                    "source": "Lantmäteriet NGP",
-                })
-    except Exception as exc:
-        print(f"[Lantmäteriet] Error: {exc}")
+            for feat in features:
+                props = feat.get("properties", {})
+                title = props.get("planNamn") or props.get("beteckning") or ""
+                syfte = props.get("syfte") or ""
+                muni = props.get("kommunNamn") or "Okänd kommun"
+                status = props.get("planstatus") or "Detaljplan"
+                updated = (props.get("updated") or props.get("datetime") or "")[:10]
+                ref = props.get("aktbeteckning") or feat.get("id", "")[:16]
 
+                desc = f"Detaljplan: {title} — {syfte}".strip(" —")
+                sqm = extract_sqm(desc)
+                score, keywords = score_application(desc, muni, sqm)
+
+                if score >= 15:
+                    records.append({
+                        "tgw_score": score,
+                        "submitted_date": updated or now.strftime("%Y-%m-%d"),
+                        "municipality": muni,
+                        "reference": ref,
+                        "address": title or "Se plankarta",
+                        "description": desc[:400],
+                        "floor_area_sqm": int(sqm) if sqm else "",
+                        "applicant": "Kommunal detaljplan",
+                        "status": status,
+                        "matched_keywords": ", ".join(keywords) if keywords else "Detaljplan",
+                        "application_url": feat.get("links", [{}])[0].get("href", "https://www.lantmateriet.se"),
+                        "source": "Lantmäteriet NGP",
+                    })
+
+            # Check for STAC pagination 'next' link
+            next_link = next((lnk for lnk in data.get("links", []) if lnk.get("rel") == "next"), None)
+            if not next_link:
+                break
+            next_url = next_link["href"]
+            next_method = next_link.get("method", "GET").upper()
+            if next_method == "POST" and "body" in next_link:
+                payload = next_link["body"]
+
+        except Exception as exc:
+            print(f"[Lantmäteriet] Error on page {page + 1}: {exc}")
+            break
+
+    print(f"[Lantmäteriet] Collected {len(records)} matching detaljplaner over last {lookback_days} days.")
     return records
 
 
@@ -168,9 +202,10 @@ def load_existing(path: str) -> dict[str, dict]:
 def main():
     os.makedirs("data", exist_ok=True)
     merged = load_existing(CSV_PATH)
+    lookback_days = int(os.getenv("LOOKBACK_DAYS", "30"))
 
     new_rows = []
-    new_rows.extend(fetch_lantmateriet_detaljplaner())
+    new_rows.extend(fetch_lantmateriet_detaljplaner(limit=500, lookback_days=lookback_days, max_pages=25))
     new_rows.extend(fetch_municipal_anslagstavlor())
 
     for row in new_rows:
