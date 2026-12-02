@@ -193,6 +193,13 @@ def load_existing(path: str) -> dict[str, dict]:
 def main():
     os.makedirs("data", exist_ok=True)
     merged = load_existing(CSV_PATH)
+    merged = {
+        k: v for k, v in merged.items()
+        if not any(
+            bad in f"{v.get('address', '')} {v.get('description', '')}".lower()
+            for bad in ["flytt av fordon", "flyttning av fordon", "fordonsflytt"]
+        )
+    }
     lookback_days = int(os.getenv("LOOKBACK_DAYS", "30"))
 
     new_rows = []
