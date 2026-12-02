@@ -4,6 +4,9 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 import requests
 from bs4 import BeautifulSoup
+import urllib3
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 try:
     from scraper.scoring import score_application, extract_sqm
@@ -39,28 +42,40 @@ MUNICIPAL_FEEDS = [
     {"municipality": "Västerås", "url": "https://www.vasteras.se/kommun-och-politik/anslagstavla.html", "base_url": "https://www.vasteras.se"},
     {"municipality": "Nyköping", "url": "https://nykoping.se/kommun--politik/anslagstavla", "base_url": "https://nykoping.se"},
     {"municipality": "Alingsås", "url": "https://www.alingsas.se/kommun-och-politik/politik-och-beslut/digital-anslagstavla/", "base_url": "https://www.alingsas.se"},
+    {"municipality": "Linköping", "url": "https://www.linkoping.se/kommun-och-politik/politik-och-demokrati/anslagstavla/", "base_url": "https://www.linkoping.se"},
+    {"municipality": "Halmstad", "url": "https://www.halmstad.se/kommunochpolitik/anslagstavla.n310.html", "base_url": "https://www.halmstad.se"},
+    {"municipality": "Gävle", "url": "https://www.gavle.se/kommun-och-politik/anslagstavla/", "base_url": "https://www.gavle.se"},
+]
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+}
+
+EXCLUDED_TERMS = ["flytt av fordon", "flyttning av fordon", "fordonsflytt"]
+PBL_TERMS = [
+    "bygglov", "förhandsbesked", "grannehörande", "kungörelse",
+    "lager", "logistik", "industri", "verksamhet", "detaljplan", "samråd"
 ]
 
 
-HEADERS = {
-    "User-Agent": "TGW-Nordics-Planning-Intelligence/0.2 (+https://github.com/tgw-nordics)"
-}
+def is_excluded(text: str) -> bool:
+    lowered = text.lower()
+    return any(bad in lowered for bad in EXCLUDED_TERMS)
 
 
-def fetch_lantmateriet_detaljplaner(limit: int = 500, lookback_days: int = 900, max_pages: int = 20) -> list[dict]:
-    """
-    Queries Lantmäteriet's STAC Detaljplan API across a lookback_days window
-    (default 900 days) and follows STAC pagination links.
-    """
-    url = "https://api.lantmateriet.se/stac-detaljplan/v1/search"
+def fetch_lantmateriet_detaljplaner(limit: int = 200, lookback_days: int = 900, max_pages: int = 15) -> list[dict]:
+    lm_user = os.getenv("LANTMATERIET_USER", "").strip()
+    lm_pass = os.getenv("LANTMATERIET_PASS", "").strip()
+    if not lm_user or not lm_pass:
+        print("[Lantmäteriet] Skipping (LANTMATERIET_USER / LANTMATERIET_PASS not set).")
+        return []
+
+    url = "https://api.lantmateriet.se/distribution/geodatakatalog/sokning/v1/detaljplan/v2/search"
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=lookback_days)
     datetime_range = f"{start.strftime('%Y-%m-%dT00:00:00Z')}/{now.strftime('%Y-%m-%dT23:59:59Z')}"
 
-    payload = {
-        "limit": limit,
-        "datetime": datetime_range,
-    }
+    payload = {"limit": limit, "datetime": datetime_range}
     records = []
     next_url = url
     next_method = "POST"
@@ -68,12 +83,12 @@ def fetch_lantmateriet_detaljplaner(limit: int = 500, lookback_days: int = 900, 
     for page in range(max_pages):
         try:
             if next_method == "POST":
-                resp = requests.post(next_url, json=payload, headers=HEADERS, timeout=30)
+                resp = requests.post(next_url, json=payload, auth=(lm_user, lm_pass), headers=HEADERS, timeout=30)
             else:
-                resp = requests.get(next_url, headers=HEADERS, timeout=30)
+                resp = requests.get(next_url, auth=(lm_user, lm_pass), headers=HEADERS, timeout=30)
 
             if resp.status_code != 200:
-                print(f"[Lantmäteriet] HTTP {resp.status_code} on page {page + 1}")
+                print(f"[Lantmäteriet] HTTP {resp.status_code}: {resp.text[:200]}")
                 break
 
             data = resp.json()
@@ -94,7 +109,7 @@ def fetch_lantmateriet_detaljplaner(limit: int = 500, lookback_days: int = 900, 
                 sqm = extract_sqm(desc)
                 score, keywords = score_application(desc, muni, sqm)
 
-                if score >= 15:
+                if score >= 10:
                     records.append({
                         "tgw_score": score,
                         "submitted_date": updated or now.strftime("%Y-%m-%d"),
@@ -106,11 +121,10 @@ def fetch_lantmateriet_detaljplaner(limit: int = 500, lookback_days: int = 900, 
                         "applicant": "Kommunal detaljplan",
                         "status": status,
                         "matched_keywords": ", ".join(keywords) if keywords else "Detaljplan",
-                        "application_url": feat.get("links", [{}])[0].get("href", "https://www.lantmateriet.se"),
+                        "application_url": feat.get("links", [{}])[0].get("href", "https://detaljplaner.lantmateriet.se"),
                         "source": "Lantmäteriet NGP",
                     })
 
-            # Check for STAC pagination 'next' link
             next_link = next((lnk for lnk in data.get("links", []) if lnk.get("rel") == "next"), None)
             if not next_link:
                 break
@@ -123,7 +137,7 @@ def fetch_lantmateriet_detaljplaner(limit: int = 500, lookback_days: int = 900, 
             print(f"[Lantmäteriet] Error on page {page + 1}: {exc}")
             break
 
-    print(f"[Lantmäteriet] Collected {len(records)} matching detaljplaner over last {lookback_days} days.")
+    print(f"[Lantmäteriet] Collected {len(records)} matching detaljplaner.")
     return records
 
 
@@ -134,45 +148,59 @@ def fetch_municipal_anslagstavlor() -> list[dict]:
     for feed in MUNICIPAL_FEEDS:
         muni = feed["municipality"]
         try:
-            resp = requests.get(feed["url"], headers=HEADERS, timeout=20)
-            resp.raise_for_status()
+            resp = requests.get(feed["url"], headers=HEADERS, timeout=20, verify=False)
+            if resp.status_code != 200:
+                print(f"[{muni}] HTTP {resp.status_code} ({feed['url']})")
+                continue
+
             soup = BeautifulSoup(resp.text, "lxml")
+            found_for_muni = 0
+            seen_texts = set()
 
-            for link in soup.find_all("a", href=True):
-                text = " ".join(link.get_text(" ", strip=True).split())
-                if len(text) < 25:
-                    continue
-                if any(bad in text.lower() for bad in ["flytt av fordon", "flyttning av fordon", "fordonsflytt"]):
-                    continue
-                if not any(term in text.lower() for term in ["bygglov", "förhandsbesked", "grannehörande", "kungörelse", "lager", "logistik", "industri"]):
+            for tag in soup.find_all(["a", "article", "li"]):
+                text = " ".join(tag.get_text(" ", strip=True).split())
+                if len(text) < 25 or len(text) > 500:
                     continue
 
-                href = link["href"]
+                if text in seen_texts:
+                    continue
+
+                if is_excluded(text):
+                    continue
+
+                if not any(term in text.lower() for term in PBL_TERMS):
+                    continue
+
+                seen_texts.add(text)
+                link_tag = tag if tag.name == "a" else tag.find("a", href=True)
+                href = link_tag["href"] if (link_tag and link_tag.has_attr("href")) else feed["url"]
                 full_url = href if href.startswith("http") else f"{feed['base_url'].rstrip('/')}/{href.lstrip('/')}"
+
                 sqm = extract_sqm(text)
                 score, keywords = score_application(text, muni, sqm)
                 if score == 0:
-                    score = 10  # Base score for verified PBL/bygglov/detaljplan notice
+                    score = 10
 
-                if score >= 10:
+                ref_hash = hashlib.md5(f"{muni}:{text[:80]}".encode()).hexdigest()[:8].upper()
+                status = "Beviljat bygglov" if "beviljat" in text.lower() else "Kungörelse / Planärende"
 
-                    ref_hash = hashlib.md5(full_url.encode()).hexdigest()[:8].upper()
-                    status = "Beviljat bygglov" if "beviljat" in text.lower() else "Kungörelse / Grannehörande"
+                records.append({
+                    "tgw_score": score,
+                    "submitted_date": today,
+                    "municipality": muni,
+                    "reference": f"PBL-{ref_hash}",
+                    "address": text[:90],
+                    "description": text[:400],
+                    "floor_area_sqm": int(sqm) if sqm else "",
+                    "applicant": "Se diarium",
+                    "status": status,
+                    "matched_keywords": ", ".join(keywords) if keywords else "PBL / Bygglov",
+                    "application_url": full_url,
+                    "source": f"{muni} Anslagstavla",
+                })
+                found_for_muni += 1
 
-                    records.append({
-                        "tgw_score": score,
-                        "submitted_date": today,
-                        "municipality": muni,
-                        "reference": f"PBL-{ref_hash}",
-                        "address": text[:90],
-                        "description": text[:400],
-                        "floor_area_sqm": int(sqm) if sqm else "",
-                        "applicant": "Se diarium",
-                        "status": status,
-                        "matched_keywords": ", ".join(keywords) if keywords else "Bygglov",
-                        "application_url": full_url,
-                        "source": f"{muni} Anslagstavla",
-                    })
+            print(f"[{muni}] Matched {found_for_muni} notices.")
         except Exception as exc:
             print(f"[{muni}] Scrape error: {exc}")
 
@@ -185,6 +213,8 @@ def load_existing(path: str) -> dict[str, dict]:
     existing = {}
     with open(path, mode="r", encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
+            if is_excluded(f"{row.get('address', '')} {row.get('description', '')}"):
+                continue
             key = f"{row['municipality']}::{row['reference']}"
             existing[key] = row
     return existing
@@ -193,17 +223,10 @@ def load_existing(path: str) -> dict[str, dict]:
 def main():
     os.makedirs("data", exist_ok=True)
     merged = load_existing(CSV_PATH)
-    merged = {
-        k: v for k, v in merged.items()
-        if not any(
-            bad in f"{v.get('address', '')} {v.get('description', '')}".lower()
-            for bad in ["flytt av fordon", "flyttning av fordon", "fordonsflytt"]
-        )
-    }
     lookback_days = int(os.getenv("LOOKBACK_DAYS", "30"))
 
     new_rows = []
-    new_rows.extend(fetch_lantmateriet_detaljplaner(limit=500, lookback_days=lookback_days, max_pages=25))
+    new_rows.extend(fetch_lantmateriet_detaljplaner(limit=200, lookback_days=lookback_days, max_pages=15))
     new_rows.extend(fetch_municipal_anslagstavlor())
 
     for row in new_rows:
