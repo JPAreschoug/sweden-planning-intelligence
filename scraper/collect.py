@@ -142,7 +142,8 @@ def fetch_municipal_anslagstavlor() -> list[dict]:
                 text = " ".join(link.get_text(" ", strip=True).split())
                 if len(text) < 25:
                     continue
-
+                if any(bad in text.lower() for bad in ["flytt av fordon", "flyttning av fordon", "fordonsflytt"]):
+                    continue
                 if not any(term in text.lower() for term in ["bygglov", "förhandsbesked", "grannehörande", "kungörelse", "lager", "logistik", "industri"]):
                     continue
 
