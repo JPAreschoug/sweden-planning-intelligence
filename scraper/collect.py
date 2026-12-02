@@ -9,6 +9,12 @@ import urllib3
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 try:
+    from playwright.sync_api import sync_playwright
+    HAS_PLAYWRIGHT = True
+except ImportError:
+    HAS_PLAYWRIGHT = False
+
+try:
     from scraper.scoring import score_application, extract_sqm
 except ImportError:
     from scoring import score_application, extract_sqm
@@ -31,27 +37,26 @@ FIELDNAMES = [
 ]
 
 MUNICIPAL_FEEDS = [
-    {"municipality": "Jönköping", "url": "https://www.jonkoping.se/kommun--politik/anslagstavla-plan--och-bygglagen-pbl", "base_url": "https://www.jonkoping.se"},
-    {"municipality": "Jönköping", "url": "https://www.jonkoping.se/kommun--politik/anslagstavla-for-jonkopings-kommun", "base_url": "https://www.jonkoping.se"},
-    {"municipality": "Örebro", "url": "https://www.orebro.se/kommun--politik/politik--beslut/digital-anslagstavla.html", "base_url": "https://www.orebro.se"},
-    {"municipality": "Helsingborg", "url": "https://helsingborg.se/kommun-och-politik/kommunens-organisation/anslagstavla/", "base_url": "https://helsingborg.se"},
-    {"municipality": "Eskilstuna", "url": "https://www.eskilstuna.se/kommun-och-politik/anslagstavla", "base_url": "https://www.eskilstuna.se"},
-    {"municipality": "Borås", "url": "https://www.boras.se/kommunochpolitik/anslagstavla.4.7243a99c1586e13f1c86535.html", "base_url": "https://www.boras.se"},
-    {"municipality": "Norrköping", "url": "https://norrkoping.se/organisation/anslagstavla", "base_url": "https://norrkoping.se"},
-    {"municipality": "Sigtuna", "url": "https://www.sigtuna.se/kommun-och-politik/anslagstavla.html", "base_url": "https://www.sigtuna.se"},
-    {"municipality": "Västerås", "url": "https://www.vasteras.se/kommun-och-politik/anslagstavla.html", "base_url": "https://www.vasteras.se"},
-    {"municipality": "Nyköping", "url": "https://nykoping.se/kommun--politik/anslagstavla", "base_url": "https://nykoping.se"},
-    {"municipality": "Alingsås", "url": "https://www.alingsas.se/kommun-och-politik/politik-och-beslut/digital-anslagstavla/", "base_url": "https://www.alingsas.se"},
-    {"municipality": "Linköping", "url": "https://www.linkoping.se/kommun-och-politik/politik-och-demokrati/anslagstavla/", "base_url": "https://www.linkoping.se"},
-    {"municipality": "Halmstad", "url": "https://www.halmstad.se/kommunochpolitik/anslagstavla.n310.html", "base_url": "https://www.halmstad.se"},
-    {"municipality": "Gävle", "url": "https://www.gavle.se/kommun-och-politik/anslagstavla/", "base_url": "https://www.gavle.se"},
+    {"municipality": "Helsingborg", "url": "https://anslagstavla.helsingborg.se/", "base_url": "https://anslagstavla.helsingborg.se", "js": True},
+    {"municipality": "Göteborg", "url": "https://goteborg.se/wps/portal?uri=gbglnk%3A201841715816166", "base_url": "https://goteborg.se", "js": True},
+    {"municipality": "Jönköping", "url": "https://www.jonkoping.se/kommun--politik/anslagstavla-plan--och-bygglagen-pbl", "base_url": "https://www.jonkoping.se", "js": False},
+    {"municipality": "Jönköping", "url": "https://www.jonkoping.se/kommun--politik/anslagstavla-for-jonkopings-kommun", "base_url": "https://www.jonkoping.se", "js": False},
+    {"municipality": "Örebro", "url": "https://www.orebro.se/kommun--politik/politik--beslut/digital-anslagstavla.html", "base_url": "https://www.orebro.se", "js": False},
+    {"municipality": "Eskilstuna", "url": "https://www.eskilstuna.se/kommun-och-politik/anslagstavla", "base_url": "https://www.eskilstuna.se", "js": False},
+    {"municipality": "Norrköping", "url": "https://norrkoping.se/organisation/anslagstavla", "base_url": "https://norrkoping.se", "js": False},
+    {"municipality": "Sigtuna", "url": "https://www.sigtuna.se/kommun-och-politik/handlingar-beslut-och-rattssakerhet/anslagstavla.html", "base_url": "https://www.sigtuna.se", "js": False},
+    {"municipality": "Västerås", "url": "https://www.vasteras.se/kommun-och-politik/moten-handlingar-och-protokoll/anslagstavla.html", "base_url": "https://www.vasteras.se", "js": False},
+    {"municipality": "Alingsås", "url": "https://www.alingsas.se/kommun-och-politik/politik-och-beslut/digital-anslagstavla/", "base_url": "https://www.alingsas.se", "js": False},
+    {"municipality": "Linköping", "url": "https://ciceron-anslagstavlan.linkoping.se/", "base_url": "https://ciceron-anslagstavlan.linkoping.se", "js": True},
+    {"municipality": "Halmstad", "url": "https://www.halmstad.se/kommunochpolitik/overklagabeslutrattssakerhet/anslagstavla.n330.html", "base_url": "https://www.halmstad.se", "js": False},
+    {"municipality": "Gävle", "url": "https://www.gavle.se/tyck-till-och-paverka-gavle/kommunal-anslagstavla/", "base_url": "https://www.gavle.se", "js": False},
 ]
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 }
 
-EXCLUDED_TERMS = ["flytt av fordon", "flyttning av fordon", "fordonsflytt"]
+EXCLUDED_TERMS = ["flytt av fordon", "flyttning av fordon", "fordonsflytt", "flyttade cyklar"]
 PBL_TERMS = [
     "bygglov", "förhandsbesked", "grannehörande", "kungörelse",
     "lager", "logistik", "industri", "verksamhet", "detaljplan", "samråd"
@@ -61,6 +66,19 @@ PBL_TERMS = [
 def is_excluded(text: str) -> bool:
     lowered = text.lower()
     return any(bad in lowered for bad in EXCLUDED_TERMS)
+
+
+def fetch_html_with_js(url: str) -> str:
+    if not HAS_PLAYWRIGHT:
+        return ""
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(user_agent=HEADERS["User-Agent"])
+        page.goto(url, wait_until="networkidle", timeout=35000)
+        page.wait_for_timeout(2500)
+        html = page.content()
+        browser.close()
+        return html
 
 
 def fetch_lantmateriet_detaljplaner(limit: int = 200, lookback_days: int = 900, max_pages: int = 15) -> list[dict]:
@@ -148,16 +166,29 @@ def fetch_municipal_anslagstavlor() -> list[dict]:
     for feed in MUNICIPAL_FEEDS:
         muni = feed["municipality"]
         try:
-            resp = requests.get(feed["url"], headers=HEADERS, timeout=20, verify=False)
-            if resp.status_code != 200:
-                print(f"[{muni}] HTTP {resp.status_code} ({feed['url']})")
+            html = ""
+            if feed.get("js"):
+                html = fetch_html_with_js(feed["url"])
+            else:
+                resp = requests.get(feed["url"], headers=HEADERS, timeout=20, verify=False)
+                if resp.status_code != 200:
+                    print(f"[{muni}] HTTP {resp.status_code} ({feed['url']})")
+                    continue
+                html = resp.text
+
+            if not html:
+                print(f"[{muni}] Empty HTML ({feed['url']})")
                 continue
 
-            soup = BeautifulSoup(resp.text, "lxml")
+            soup = BeautifulSoup(html, "lxml")
             found_for_muni = 0
             seen_texts = set()
 
-            for tag in soup.find_all(["a", "article", "li"]):
+            for tag in soup.find_all(["a", "article", "li", "tr", "div"]):
+                # Skip large wrapper containers
+                if tag.name == "div" and len(tag.find_all("div")) > 3:
+                    continue
+
                 text = " ".join(tag.get_text(" ", strip=True).split())
                 if len(text) < 25 or len(text) > 500:
                     continue
