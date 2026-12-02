@@ -56,11 +56,27 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 }
 
-EXCLUDED_TERMS = ["flytt av fordon", "flyttning av fordon", "fordonsflytt", "flyttade cyklar"]
-PBL_TERMS = [
-    "bygglov", "förhandsbesked", "grannehörande", "kungörelse",
-    "lager", "logistik", "industri", "verksamhet", "detaljplan", "samråd"
+EXCLUDED_TERMS = [
+    # Vehicle & bicycle removal
+    "flytt av fordon", "flyttning av fordon", "fordonsflytt", "flyttade cyklar",
+    # Private residential / small-scale housing
+    "enbostadshus", "enkelbostadshus", "tvåbostadshus", "flerbostadshus",
+    "villa", "radhus", "parhus", "kedjehus", "fritidshus", "sommarstuga",
+    "komplementbyggnad", "komplementbostadshus", "attefall", "friggebod",
+    "garage", "carport", "förråd", "altan", "uterum", "inglasning",
+    "skärmtak", "balkong", "takfönster", "takkupa", "mur", "plank",
+    "pool", "spabad", "växthus", "solceller på villa", "bergvärme",
+    "enskilt avlopp", "bostadshus", "bostäder", "småhus"
 ]
+
+COMMERCIAL_TERMS = [
+    "lager", "logistik", "industri", "verksamhet", "terminal",
+    "produktion", "tillverkning", "verkstad", "gods", "frakt",
+    "distribution", "hall", "tält", "depå", "uppställning",
+    "detaljplan", "planbesked", "samråd", "granskning", "laga kraft",
+    "kontor", "handel", "kommersiell"
+]
+
 
 
 def is_excluded(text: str) -> bool:
@@ -199,7 +215,7 @@ def fetch_municipal_anslagstavlor() -> list[dict]:
                 if is_excluded(text):
                     continue
 
-                if not any(term in text.lower() for term in PBL_TERMS):
+                if not any(term in text.lower() for term in COMMERCIAL_TERMS):
                     continue
 
                 seen_texts.add(text)
